@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="pi-plugin-chrome" content="v2">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>Theme Creator · PI-Desktop</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="brand" aria-label="PI-Desktop Theme Creator">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Z" stroke="currentColor" stroke-width="1.7"/><path d="M8 9h8M8 13h5M8 17h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </span>
+        <span class="brand-copy">
+          <span class="brand-title">Theme Creator</span>
+          <span class="brand-subtitle">PI-Desktop plugin</span>
+        </span>
+      </div>
+
+      <div class="header-actions">
+        <span id="connectionStatus" class="status-pill" role="status" title="The editor works locally. An optional PI_PLUGIN.applyTheme bridge can connect it to the host.">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="connectionLabel">Local editor</span>
+        </span>
+        <span id="dirtyIndicator" class="dirty-indicator" role="status" aria-live="polite">
+          <span class="dirty-dot" aria-hidden="true"></span>
+          <span id="dirtyLabel">No changes</span>
+        </span>
+        <button id="applyButton" class="button button-primary" type="button" title="Apply theme (Ctrl/Cmd + Enter)">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12 4 4L19 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Apply theme</span>
+        </button>
+        <button id="saveButton" class="button button-secondary" type="button" title="Save to library (Ctrl/Cmd + S)" disabled>
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 4h11l3 3v13H5V4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 4v6h8V4M8 20v-6h8v6" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+          <span>Save</span>
+        </button>
+        <div class="menu-anchor">
+          <button id="menuButton" class="icon-button" type="button" aria-label="More theme actions" aria-haspopup="menu" aria-expanded="false" aria-controls="overflowMenu">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+          </button>
+          <div id="overflowMenu" class="overflow-menu" role="menu" aria-labelledby="menuButton" hidden>
+            <button type="button" role="menuitem" data-action="export">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 16v4h14v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Export JSON</span>
+            </button>
+            <button type="button" role="menuitem" data-action="import">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 15V3m0 0 4 4m-4-4L8 7M5 16v4h14v-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Import JSON</span>
+            </button>
+            <div class="menu-divider" role="separator"></div>
+            <button type="button" role="menuitem" data-action="reset" class="menu-danger">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1.8 7M4 10V4m0 6h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Reset editor</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <nav class="mobile-tabs" aria-label="Workspace navigation">
+      <button id="editorTab" type="button" aria-current="true" aria-controls="editorPanel">Editor</button>
+      <button id="previewTab" type="button" aria-current="false" aria-controls="previewPanel">Preview</button>
+    </nav>
+
+    <main id="workspace" class="workspace">
+      <aside id="editorPanel" class="editor-panel" aria-label="Theme editor">
+        <div class="editor-intro">
+          <div>
+            <p class="eyebrow">Theme workspace</p>
+            <h2>Make it yours.</h2>
+          </div>
+          <p>Changes render instantly in the desktop preview. Save a theme to keep it in your local library.</p>
+        </div>
+
+        <section class="editor-section" aria-labelledby="identityHeading">
+          <div class="section-heading">
+            <span class="section-number" aria-hidden="true">01</span>
+            <div><h3 id="identityHeading">Identity</h3><p>The name and personality of your theme.</p></div>
+          </div>
+          <div class="field-stack">
+            <div class="field">
+              <label for="themeName">Theme name</label>
+              <input id="themeName" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="themeDescription">Description</label>
+              <textarea id="themeDescription" rows="2" maxlength="500" placeholder="A short note about this theme"></textarea>
+            </div>
+            <fieldset class="field mode-field">
+              <legend>Appearance mode</legend>
+              <div class="segmented-control">
+                <label class="segment">
+                  <input type="radio" name="themeMode" value="dark">
+                  <span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4a8.5 8.5 0 1 0 11.2 11.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>Dark</span>
+                </label>
+                <label class="segment">
+                  <input type="radio" name="themeMode" value="light">
+                  <span><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.7"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Light</span>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+        </section>
+
+        <section class="editor-section" aria-labelledby="colorsHeading">
+          <div class="section-heading">
+            <span class="section-number" aria-hidden="true">02</span>
+            <div><h3 id="colorsHeading">Color tokens</h3><p>Every semantic color, applied everywhere.</p></div>
+          </div>
+          <div id="colorFields" class="color-grid"></div>
+          <div class="contrast-card">
+            <div class="contrast-heading">
+              <div><h4>Contrast check</h4><p>WCAG AA needs 4.5:1 for normal text.</p></div>
+              <span id="contrastSummary" class="contrast-summary">Checking…</span>
+            </div>
+            <div id="contrastResults" class="contrast-results" aria-live="polite"></div>
+          </div>
+        </section>
+
+        <section class="editor-section" aria-labelledby="glassHeading">
+          <div class="section-heading">
+            <span class="section-number" aria-hidden="true">03</span>
+            <div><h3 id="glassHeading">Surface transparency</h3><p>How much of the backdrop shows through the app chrome.</p></div>
+          </div>
+          <div class="field-stack">
+            <div class="range-field glass-field" id="glassPaneRow" data-glass-row="pane">
+              <div class="range-label">
+                <label for="glassPaneRange">Pane</label>
+                <span class="image-color-actions">
+                  <output id="glassPaneOutput" for="glassPaneRange">60%</output>
+                  <button id="glassPaneAuto" class="text-button image-auto-button" type="button" data-glass-auto="pane" aria-pressed="true" title="Derive the pane opacity from the app background image">Auto</button>
+                </span>
+              </div>
+              <input id="glassPaneRange" type="range" min="0" max="100" step="1" aria-describedby="glassHelp">
+            </div>
+            <div class="range-field glass-field" id="glassTopbarRow" data-glass-row="topbar">
+              <div class="range-label">
+                <label for="glassTopbarRange">Titlebar</label>
+                <span class="image-color-actions">
+                  <output id="glassTopbarOutput" for="glassTopbarRange">66%</output>
+                  <button id="glassTopbarAuto" class="text-button image-auto-button" type="button" data-glass-auto="topbar" aria-pressed="true" title="Derive the titlebar opacity from the app background image">Auto</button>
+                </span>
+              </div>
+              <input id="glassTopbarRange" type="range" min="0" max="100" step="1" aria-describedby="glassHelp">
+            </div>
+            <div class="range-field glass-field" id="glassSidebarRow" data-glass-row="sidebar">
+              <div class="range-label">
+                <label for="glassSidebarRange">Sidebar</label>
+                <span class="image-color-actions">
+                  <output id="glassSidebarOutput" for="glassSidebarRange">64%</output>
+                  <button id="glassSidebarAuto" class="text-button image-auto-button" type="button" data-glass-auto="sidebar" aria-pressed="true" title="Derive the sidebar opacity from the app background image">Auto</button>
+                </span>
+              </div>
+              <input id="glassSidebarRange" type="range" min="0" max="100" step="1" aria-describedby="glassHelp">
+            </div>
+          </div>
+          <p class="field-help" id="glassHelp">Auto derives the opacity from the app background image; drag a slider to pin an exact value.</p>
+        </section>
+
+        <section class="editor-section" aria-labelledby="imagesHeading">
+          <div class="section-heading">
+            <span class="section-number" aria-hidden="true">04</span>
+            <div><h3 id="imagesHeading">Images</h3><p>Add a custom backdrop to the app and sidebar.</p></div>
+          </div>
+          <div class="image-grid">
+            <article class="image-card" data-image-key="background">
+              <div class="image-preview">
+                <img id="backgroundImagePreview" alt="App background thumbnail" hidden>
+                <span class="image-placeholder" aria-hidden="true">App background</span>
+              </div>
+              <div class="image-card-body">
+                <label class="image-label" for="backgroundImageInput">App background</label>
+                <p id="backgroundImageStatus" class="image-status" role="status" aria-live="polite">No image selected</p>
+                <input class="sr-only" id="backgroundImageInput" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="backgroundImageStatus imageHelp">
+                <div class="image-actions">
+                  <button class="button button-secondary" type="button" data-image-action="choose" aria-controls="backgroundImageInput">Choose image</button>
+                  <button class="text-button" type="button" data-image-action="remove" disabled>Remove</button>
+                </div>
+                <div class="image-settings" data-image-settings></div>
+              </div>
+            </article>
+            <article class="image-card" data-image-key="sidebar">
+              <div class="image-preview">
+                <img id="sidebarImagePreview" alt="Sidebar background thumbnail" hidden>
+                <span class="image-placeholder" aria-hidden="true">Sidebar background</span>
+              </div>
+              <div class="image-card-body">
+                <label class="image-label" for="sidebarImageInput">Sidebar background</label>
+                <p id="sidebarImageStatus" class="image-status" role="status" aria-live="polite">No image selected</p>
+                <input class="sr-only" id="sidebarImageInput" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="sidebarImageStatus imageHelp">
+                <div class="image-actions">
+                  <button class="button button-secondary" type="button" data-image-action="choose" aria-controls="sidebarImageInput">Choose image</button>
+                  <button class="text-button" type="button" data-image-action="remove" disabled>Remove</button>
+                </div>
+                <div class="image-settings" data-image-settings></div>
+              </div>
+            </article>
+          </div>
+          <p class="field-help" id="imageHelp">PNG, JPEG or WebP. Pick a cutout, then blend it with an opacity and a backdrop color or gradient. Each gradient stop carries its own transparency, so a gradient can run from a solid colour to fully transparent. Stored with the theme.</p>
+          <p class="field-help" id="imageBlurHelp">Blur is baked with a Gaussian filter once, when you change a value (never at runtime). “Blur placement” decides where that baked copy is painted: <strong>Panels</strong> paints it only where UI chrome covers the image; <strong>Sides of chat</strong> paints it in the gutters either side of the conversation column; <strong>Chat column</strong> inverts that, blurring the column and keeping the gutters sharp. With “Follow chat width” on, the band edge is computed from the app’s live chat-width property, so it tracks resizing — and sidebar collapse — instantly, without re-baking the image. Turn it off to set a fixed band width instead. “Frost opacity” fades the whole blurred layer, “Edge blend” melts the frost into the sharp column instead of cutting it, and “Edge offset” pushes the hairline out into the frost so it never crowds the text.</p>
+        </section>
+
+        <section class="editor-section" aria-labelledby="typeHeading">
+          <div class="section-heading">
+            <span class="section-number" aria-hidden="true">05</span>
+            <div><h3 id="typeHeading">Typography &amp; shape</h3><p>Tune the texture of the interface.</p></div>
+          </div>
+          <div class="field-stack">
+            <div class="field">
+              <label for="fontChoice">Font family</label>
+              <select id="fontChoice">
+                <option value="sans">Sans · System UI</option>
+                <option value="serif">Serif · Georgia</option>
+                <option value="mono">Mono · System monospace</option>
+                <option value="custom">Custom font stack</option>
+              </select>
+            </div>
+            <div id="customFontField" class="field" hidden>
+              <label for="customFontFamily">Custom font stack</label>
+              <input id="customFontFamily" type="text" maxlength="300" placeholder="Inter, ui-sans-serif, system-ui, sans-serif" spellcheck="false">
+              <p class="field-help">Use locally available fonts. No fonts are downloaded.</p>
+            </div>
+            <div class="range-field">
+              <div class="range-label"><label for="fontSizeRange">Font size</label><output id="fontSizeOutput" for="fontSizeRange fontSizeNumber">14 px</output></div>
+              <div class="range-controls">
+                <input id="fontSizeRange" type="range" min="10" max="24" step="1">
+                <input id="fontSizeNumber" type="number" min="10" max="24" step="1" aria-label="Font size in pixels">
+              </div>
+            </div>
+            <div class="range-field">
+              <div class="range-label"><label for="radiusRange">Corner radius</label><output id="radiusOutput" for="radiusRange radiusNumber">12 px</output></div>
+              <div class="range-controls">
+                <input id="radiusRange" type="range" min="0" max="24" step="1">
+                <input id="radiusNumber" type="number" min="0" max="24" step="1" aria-label="Corner radius in pixels">
+              </div>
+            </div>
+            <label class="toggle-field" for="shadowToggle">
+              <span><strong>Surface shadows</strong><small>Add depth to cards and panels.</small></span>
+              <span class="switch"><input id="shadowToggle" type="checkbox"><span class="switch-track" aria-hidden="true"></span></span>
+            </label>
+          </div>
+        </section>
+
+        <section class="editor-section" aria-labelledby="advancedHeading">
+          <div class="section-heading section-heading-actions">
+            <span class="section-number" aria-hidden="true">06</span>
+            <div><h3 id="advancedHeading">Advanced</h3><p>Add scoped CSS to the live preview.</p></div>
+            <button id="copyCssButton" class="text-button" type="button">Copy CSS</button>
+          </div>
+          <div class="field">
+            <label class="sr-only" for="customCss">Custom CSS</label>
+            <textarea id="customCss" class="code-textarea" rows="7" maxlength="50000" spellcheck="false" placeholder=".chat-panel { border-style: dashed; }"></textarea>
+            <p class="field-help" id="cssHelp">Preview variables include <code>--pi-background</code>, <code>--pi-surface</code>, <code>--pi-accent</code>, <code>--pi-radius</code>, and <code>--pi-font-size</code>.</p>
+          </div>
+        </section>
+
+        <section class="editor-section" aria-labelledby="presetsHeading">
+          <div class="section-heading">
+            <span class="section-number" aria-hidden="true">07</span>
+            <div><h3 id="presetsHeading">Presets</h3><p>Start with a complete, editable theme.</p></div>
+          </div>
+          <div id="presetGrid" class="preset-grid"></div>
+        </section>
+
+        <section class="editor-section library-section" aria-labelledby="libraryHeading">
+          <div class="section-heading">
+            <span class="section-number" aria-hidden="true">08</span>
+            <div><h3 id="libraryHeading">Saved library <span id="libraryCount" class="count-badge">0</span></h3><p>Stored in this browser only.</p></div>
+          </div>
+          <div id="libraryList" class="library-list"></div>
+        </section>
+      </aside>
+
+      <section id="previewPanel" class="preview-panel" aria-label="Live desktop preview">
+        <header class="preview-header">
+          <div>
+            <p class="eyebrow">Live canvas</p>
+            <h2>Desktop preview</h2>
+          </div>
+          <div class="preview-actions">
+            <span id="modeBadge" class="mode-badge">Dark</span>
+            <button id="copyJsonButton" class="button button-quiet" type="button" title="Copy the complete theme as JSON">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 8H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-3M9 4h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="m12 12 5-5m-5 0h5v5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Copy JSON
+            </button>
+          </div>
+        </header>
+
+        <div class="preview-stage">
+          <div class="stage-toolbar" aria-hidden="true">
+            <span class="window-dots"><i></i><i></i><i></i></span>
+            <span class="stage-address">pi-desktop.local</span>
+            <span class="demo-label">Demo workspace</span>
+          </div>
+          <iframe id="previewFrame" title="Live PI-Desktop theme preview" sandbox="allow-same-origin"></iframe>
+        </div>
+
+        <article id="themeMiniCard" class="theme-mini-card" aria-label="Current theme summary">
+          <div id="miniSwatches" class="mini-swatches" aria-hidden="true"></div>
+          <div class="mini-card-body">
+            <div class="mini-card-title-row"><h3 id="miniName">Untitled theme</h3><span id="miniMode" class="mini-mode">Dark</span></div>
+            <p id="miniDescription">A custom PI-Desktop theme.</p>
+            <div class="mini-meta">
+              <span id="miniFont">Sans · 14 px</span>
+              <span id="miniRadius">12 px radius</span>
+              <span id="miniShadow">Shadows on</span>
+              <span id="miniCss">No custom CSS</span>
+            </div>
+          </div>
+        </article>
+
+        <footer class="preview-footer">
+          <span><span class="live-dot" aria-hidden="true"></span>Auto-updates as you edit</span>
+          <label class="preview-chat-width" for="previewChatWidth" title="Preview only: resize the demo content column and watch the frost band follow it. Same expression the applied theme uses (`max(0px, (100% - chat width) / 2)`), so what you see matches what ships.">
+            <span>Chat width</span>
+            <input id="previewChatWidth" type="range" min="360" max="1100" step="10" value="760">
+            <output id="previewChatWidthOutput" for="previewChatWidth">760 px</output>
+          </label>
+          <span id="renderStatus" role="status" aria-live="polite">Preview ready</span>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="importDialog" class="dialog" aria-labelledby="importTitle" aria-describedby="importHelp">
+    <form id="importForm" novalidate>
+      <div class="dialog-header">
+        <div><p class="eyebrow">Bring a theme in</p><h2 id="importTitle">Import JSON</h2></div>
+        <button class="icon-button dialog-close" type="button" data-close-dialog="importDialog" aria-label="Close import dialog">×</button>
+      </div>
+      <p id="importHelp" class="dialog-help">Paste a complete Theme Creator JSON model. The current draft will be replaced after validation.</p>
+      <div class="field">
+        <label for="importJson">Theme JSON</label>
+        <textarea id="importJson" class="code-textarea" rows="12" spellcheck="false" required aria-describedby="importError" placeholder='{"id":"my-theme","name":"My theme", ...}'></textarea>
+      </div>
+      <p id="importError" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button button-secondary" type="button" data-close-dialog="importDialog">Cancel</button>
+        <button class="button button-primary" type="submit">Validate &amp; import</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDialog" class="dialog dialog-small" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <div class="dialog-header">
+      <div><p class="eyebrow">Please confirm</p><h2 id="confirmTitle">Discard changes?</h2></div>
+      <button class="icon-button dialog-close" type="button" data-close-dialog="confirmDialog" aria-label="Close confirmation">×</button>
+    </div>
+    <p id="confirmMessage" class="dialog-help">Your unsaved changes will be lost.</p>
+    <div class="dialog-actions">
+      <button id="confirmCancel" class="button button-secondary" type="button">Cancel</button>
+      <button id="confirmAccept" class="button button-danger" type="button">Discard changes</button>
+    </div>
+  </dialog>
+
+  <dialog id="cropDialog" class="dialog dialog-crop" aria-labelledby="cropTitle" aria-describedby="cropHelp">
+    <div class="dialog-header">
+      <div><p class="eyebrow">Choose a cutout</p><h2 id="cropTitle">App background cutout</h2></div>
+      <button class="icon-button dialog-close" type="button" data-close-dialog="cropDialog" aria-label="Close cutout editor">×</button>
+    </div>
+    <p id="cropHelp" class="dialog-help">Drag across the image to select the area to keep. Drag inside the box to move it, or use the corner handle to resize. The cutout becomes the stored image.</p>
+    <div class="crop-stage">
+      <div class="crop-frame">
+        <img id="cropImage" alt="Image being cropped" draggable="false">
+        <div id="cropBox" class="crop-box" hidden>
+          <span class="crop-size" id="cropSize"></span>
+          <span class="crop-handle" data-crop-handle aria-hidden="true"></span>
+        </div>
+      </div>
+    </div>
+    <div class="crop-presets" role="group" aria-label="Cutout aspect ratio">
+      <button type="button" class="crop-chip" data-crop-aspect="free" aria-pressed="true">Free</button>
+      <button type="button" class="crop-chip" data-crop-aspect="16:9" aria-pressed="false">16:9</button>
+      <button type="button" class="crop-chip" data-crop-aspect="9:16" aria-pressed="false">9:16</button>
+      <button type="button" class="crop-chip" data-crop-aspect="1:1" aria-pressed="false">1:1</button>
+      <button type="button" class="crop-chip" data-crop-aspect="4:5" aria-pressed="false">4:5</button>
+    </div>
+    <div class="dialog-actions">
+      <button id="cropReset" class="button button-secondary" type="button">Full image</button>
+      <button class="button button-secondary" type="button" data-close-dialog="cropDialog">Cancel</button>
+      <button id="cropUse" class="button button-primary" type="button">Use cutout</button>
+    </div>
+  </dialog>
+
+  <div id="toastRegion" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="./bridge.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "id": "pi.theme-creator",
+  "name": "Theme Creator",
+  "version": "1.2.2",
+  "description": "Design, preview, save, export, and apply custom themes to PI-Desktop.",
+  "i18n": {
+    "en": {
+      "name": "Theme Creator",
+      "description": "Design, preview, save, export, and apply custom themes to PI-Desktop."
+    },
+    "zh-CN": {
+      "name": "主题创建器",
+      "description": "设计、预览、保存、导出并应用 PI-Desktop 自定义主题。"
+    }
+  },
+  "author": "HungerG",
+  "main": "main.js",
+  "contributes": {
+    "views": [
+      {
+        "id": "theme-creator",
+        "title": {
+          "en": "Theme Creator",
+          "zh-CN": "主题创建器"
+        },
+        "icon": "palette",
+        "entry": "views/index.html",
+        "order": 25
+      }
+    ]
+  },
+  "permissions": ["ui.view", "ui.theme"],
+  "engines": {
+    "piDesktop": ">=0.9.0"
+  },
+  "categories": ["media-creative", "desktop-system"],
+  "license": "MIT"
+}
