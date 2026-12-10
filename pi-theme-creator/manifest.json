@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "pi.theme-creator",
   "name": "Theme Creator",
-  "version": "1.2.2",
+  "version": "1.3.1",
   "description": "Design, preview, save, export, and apply custom themes to PI-Desktop.",
   "i18n": {
     "en": {
@@ -16,6 +16,16 @@
   },
   "author": "HungerG",
   "main": "main.js",
+  "ui": {
+    "panel": "views/index.html",
+    "title": {
+      "en": "Theme Creator",
+      "zh-CN": "主题创建器"
+    },
+    "width": 1160,
+    "height": 840,
+    "resizable": true
+  },
   "contributes": {
     "views": [
       {
@@ -28,9 +38,15 @@
         "entry": "views/index.html",
         "order": 25
       }
-    ]
+    ],
+    "windowAppearance": {
+      "backgroundColor": {
+        "dark": "#00000000",
+        "light": "#00000000"
+      }
+    }
   },
-  "permissions": ["ui.view", "ui.theme"],
+  "permissions": ["ui.panel", "ui.view", "ui.theme", "ui.window.appearance"],
   "engines": {
     "piDesktop": ">=0.9.0"
   },

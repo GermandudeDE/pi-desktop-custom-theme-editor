@@ -157,8 +157,16 @@
               </div>
               <input id="glassSidebarRange" type="range" min="0" max="100" step="1" aria-describedby="glassHelp">
             </div>
+            <div class="range-field glass-field">
+              <div class="range-label">
+                <label for="panelSeeThrough">Panel opacity</label>
+                <output id="panelSeeThroughOutput" for="panelSeeThrough">0%</output>
+              </div>
+              <input id="panelSeeThrough" type="range" min="0" max="100" step="1" aria-describedby="seeThroughHelp">
+            </div>
           </div>
           <p class="field-help" id="glassHelp">Auto derives the opacity from the app background image; drag a slider to pin an exact value.</p>
+          <p class="field-help" id="seeThroughHelp">Above 0 the panels turn see-through and you look at whatever is behind the window — the desktop and other applications. The plugin declares a transparent window surface for this. Windows 11 forces an opaque window surface, so there the panels blend into the theme background instead.</p>
         </section>
 
         <section class="editor-section" aria-labelledby="imagesHeading">
@@ -200,8 +208,8 @@
               </div>
             </article>
           </div>
-          <p class="field-help" id="imageHelp">PNG, JPEG or WebP. Pick a cutout, then blend it with an opacity and a backdrop color or gradient. Each gradient stop carries its own transparency, so a gradient can run from a solid colour to fully transparent. Stored with the theme.</p>
-          <p class="field-help" id="imageBlurHelp">Blur is baked with a Gaussian filter once, when you change a value (never at runtime). “Blur placement” decides where that baked copy is painted: <strong>Panels</strong> paints it only where UI chrome covers the image; <strong>Sides of chat</strong> paints it in the gutters either side of the conversation column; <strong>Chat column</strong> inverts that, blurring the column and keeping the gutters sharp. With “Follow chat width” on, the band edge is computed from the app’s live chat-width property, so it tracks resizing — and sidebar collapse — instantly, without re-baking the image. Turn it off to set a fixed band width instead. “Frost opacity” fades the whole blurred layer, “Edge blend” melts the frost into the sharp column instead of cutting it, and “Edge offset” pushes the hairline out into the frost so it never crowds the text.</p>
+          <p class="field-help" id="imageHelp">PNG, JPEG or WebP. Pick a cutout, then blend it with an opacity and a backdrop color or gradient. Each gradient stop has its own opacity, used exactly as you set it, so a gradient can run from a solid colour to fully transparent (black → clear, purple → clear); “Image opacity” then only drives the automatic tint behind the image. Stored with the theme.</p>
+          <p class="field-help" id="imageBlurHelp">Blur is baked with a Gaussian filter once, when you change a value (never at runtime). “Image blur” covers the whole picture; “Directional blur” instead ramps the blur along an angle, keeping one end sharp while the other softens. “Blur placement” decides where the baked “Blur under panels” copy is painted: <strong>Panels</strong> paints it only where UI chrome covers the image; <strong>Sides of chat</strong> paints it in the gutters either side of the conversation column; <strong>Chat column</strong> inverts that, blurring the column and keeping the gutters sharp. With “Follow chat width” on, the band edge is computed from the app’s live chat-width property, so it tracks resizing — and sidebar collapse — instantly, without re-baking the image. Turn it off to set a fixed band width instead. “Frost opacity” fades the whole blurred layer, “Edge blend” melts the frost into the sharp column instead of cutting it, and “Edge offset” pushes the hairline out into the frost so it never crowds the text.</p>
         </section>
 
         <section class="editor-section" aria-labelledby="typeHeading">

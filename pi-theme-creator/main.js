@@ -11,13 +11,17 @@ const crypto = require("node:crypto");
 const SETTINGS_KEY = "themeCreator";
 const MAX_LIBRARY = 50;
 const MAX_CSS_BYTES = 48 * 1024;
-const IMAGE_OPTION_DEFAULTS = Object.freeze({ opacity: 0.65, color: "", crop: null, blur: 0, frost: 0, frostStrength: 100, frostMode: "panels", frostFollow: true, frostBand: 18, gradient: null });
+const MAX_BLUR = 60;
+const AXIS_BLUR_DEFAULTS = Object.freeze({ strength: 0, angle: 180 });
+const IMAGE_OPTION_DEFAULTS = Object.freeze({ opacity: 0.65, color: "", crop: null, blur: 0, axisBlur: AXIS_BLUR_DEFAULTS, frost: 0, frostStrength: 100, frostMode: "panels", frostFollow: true, frostBand: 18, gradient: null, frostOpacity: 100, frostFeather: 0 });
 const COLOR = /^#[0-9a-fA-F]{6}$/;
 const TOKEN_NAMES = [
   "background", "surface", "surfaceAlt", "text", "textMuted", "border",
   "accent", "accentText", "success", "warning", "danger",
 ];
 const IMAGE_NAMES = ["background", "sidebar"];
+// Tokens that paint a background; only these lose alpha when "panel opacity" is used.
+const PANEL_TOKENS = ["background", "surface", "surfaceAlt"];
 const IMAGE_LOOK_DEFAULTS = Object.freeze({ brightness: 100, contrast: 100, saturate: 100 });
 const IMAGE_EDGE_DEFAULTS = Object.freeze({ width: 0, color: "", alpha: 100, offset: 8 });
 const TOKEN_ALPHA_DEFAULTS = Object.freeze(
@@ -98,14 +102,17 @@ function validateTheme(input) {
   }
   const fontSize = Number(appearance.fontSize);
   const radius = Number(appearance.radius);
-  if (!Number.isFinite(fontSize) || fontSize < 10 || fontSize > 22) {
-    throw fail("INVALID_APPEARANCE", "Font size must be between 10 and 22 px.");
+  // The editor's font-size control spans 10..24, so the backend must accept the whole
+  // range; a narrower bound here rejects a theme the UI just called valid.
+  if (!Number.isFinite(fontSize) || fontSize < 10 || fontSize > 24) {
+    throw fail("INVALID_APPEARANCE", "Font size must be between 10 and 24 px.");
   }
   if (!Number.isFinite(radius) || radius < 0 || radius > 28) {
     throw fail("INVALID_APPEARANCE", "Corner radius must be between 0 and 28 px.");
   }
   const fontFamily = cleanText(appearance.fontFamily, 240, "-apple-system, BlinkMacSystemFont, Segoe UI, system-ui, sans-serif")
     .replace(/[;{}<>\\]/g, "");
+  const seeThrough = clampInt(source.seeThrough, 0, 100, 0);
   const customCss = String(source.customCss ?? "").replace(/\r\n/g, "\n").trim();
   if (Buffer.byteLength(customCss, "utf8") > MAX_CSS_BYTES) {
     throw fail("CSS_TOO_LARGE", `Custom CSS must be at most ${MAX_CSS_BYTES} bytes.`);
@@ -130,6 +137,7 @@ function validateTheme(input) {
     sources,
     bakeVersion,
     imageOptions,
+    seeThrough,
     customCss,
   };
 }
@@ -171,6 +179,7 @@ function normalizeImageOptions(input, name) {
     gradient: normalizeGradient(value.gradient, name),
     frostOpacity: normalizePercent(value.frostOpacity),
     frostFeather: clampInt(value.frostFeather, 0, 120, 0),
+    axisBlur: normalizeAxisBlur(value.axisBlur),
     look: normalizeLook(value.look),
     frostLook: normalizeLook(value.frostLook),
     edge: normalizeEdge(value.edge, name),
@@ -180,7 +189,7 @@ function normalizeImageOptions(input, name) {
 function normalizeBlur(input) {
   const value = Number(input);
   if (!Number.isFinite(value)) return 0;
-  return Math.round(Math.min(60, Math.max(0, value)));
+  return Math.round(Math.min(MAX_BLUR, Math.max(0, value)));
 }
 
 function normalizePercent(input) {
@@ -241,6 +250,16 @@ function normalizeBand(input) {
   return Math.round(Math.min(45, Math.max(1, value)));
 }
 
+function normalizeAxisBlur(input) {
+  const value = asObject(input);
+  const strength = Number(value.strength);
+  const angle = Number(value.angle);
+  return {
+    strength: Number.isFinite(strength) ? Math.round(Math.min(MAX_BLUR, Math.max(0, strength))) : AXIS_BLUR_DEFAULTS.strength,
+    angle: Number.isFinite(angle) ? Math.round(((angle % 360) + 360) % 360) : AXIS_BLUR_DEFAULTS.angle,
+  };
+}
+
 function normalizeGradient(input, name) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const from = String(input.from ?? "").trim();
@@ -284,12 +303,31 @@ function themeBaseColor(options, fallbackColor) {
   return options.color || fallbackColor;
 }
 
-function themeTintLayer(options, fallbackColor, alpha) {
+// The solid colour behind the backdrop layers. A gradient with a transparent stop has to
+// let whatever is behind the backdrop show through: an opaque colour here refills the
+// "clear" end, which turns "black -> clear" into "black -> purple".
+function themeBackdropColor(options, fallbackColor) {
+  const gradient = options.gradient;
+  if (gradient) {
+    const lowest = Math.min(
+      clampInt(gradient.fromAlpha, 0, 100, 100),
+      clampInt(gradient.toAlpha, 0, 100, 100),
+    );
+    if (lowest < 100) return "transparent";
+  }
+  return themeBaseColor(options, fallbackColor);
+}
+
+// `scaleGradient` keeps the stop alphas verbatim for the backdrop paint, so a gradient can
+// run solid -> clear exactly as authored. The surface layers pass true: they sit over the
+// frosted backdrop and must stay translucent enough to show it.
+function themeTintLayer(options, fallbackColor, alpha, scaleGradient = true) {
   const gradient = options.gradient;
   if (gradient) {
     // Each stop carries its own transparency, so a gradient can run dark -> transparent.
-    const fromAlpha = alpha * (clampInt(gradient.fromAlpha, 0, 100, 100) / 100);
-    const toAlpha = alpha * (clampInt(gradient.toAlpha, 0, 100, 100) / 100);
+    const scale = scaleGradient ? alpha : 1;
+    const fromAlpha = scale * (clampInt(gradient.fromAlpha, 0, 100, 100) / 100);
+    const toAlpha = scale * (clampInt(gradient.toAlpha, 0, 100, 100) / 100);
     return `linear-gradient(${gradient.angle}deg, ${rgba(gradient.from, fromAlpha)}, ${rgba(gradient.to, toAlpha)})`;
   }
   const tint = rgba(options.color || fallbackColor, alpha);
@@ -310,8 +348,18 @@ function validateCustomCss(css) {
 
 function buildThemeCss(theme, imagePaths = {}) {
   const rawTokens = theme.tokens;
+  // Panel opacity: above 0 the background-bearing tokens lose alpha, so every surface built
+  // from them lets the window through. The window surface itself is transparent (see
+  // contributes.windowAppearance), so what shows through is whatever sits behind the app.
+  const seeThrough = clampInt(theme.seeThrough, 0, 100, 0);
+  const panelScale = seeThrough > 0 ? 1 - seeThrough / 100 : 1;
   const tokenAlphaSource = { ...TOKEN_ALPHA_DEFAULTS, ...asObject(theme.tokensAlpha) };
-  const t = Object.fromEntries(TOKEN_NAMES.map((name) => [name, tokenColor(rawTokens[name], tokenAlphaSource[name])]));
+  const t = Object.fromEntries(TOKEN_NAMES.map((name) => {
+    const alpha = PANEL_TOKENS.includes(name)
+      ? clampInt(tokenAlphaSource[name], 0, 100, 100) * panelScale
+      : tokenAlphaSource[name];
+    return [name, tokenColor(rawTokens[name], alpha)];
+  }));
   const a = theme.appearance;
   const radius = a.radius;
   const px = (value) => `${Math.round(value * 100) / 100}px`;
@@ -393,15 +441,14 @@ function buildThemeCss(theme, imagePaths = {}) {
   // Backdrop: gradient and/or image, tinted by the opacity slider.
   const hasBackdropPaint = Boolean(backgroundImage || backgroundOptions.gradient);
   if (hasBackdropPaint) {
-    const backdropColor = themeBaseColor(backgroundOptions, t.background);
+    const backdropColor = themeBackdropColor(backgroundOptions, t.background);
     const backdropLayer = backgroundImage
-      ? `${themeTintLayer(backgroundOptions, t.background, 1 - backgroundOptions.opacity)}, ${backgroundImage}`
-      : themeTintLayer(backgroundOptions, t.background, 1);
+      ? `${themeTintLayer(backgroundOptions, t.background, 1 - backgroundOptions.opacity, false)}, ${backgroundImage}`
+      : themeTintLayer(backgroundOptions, t.background, 1, false);
     lines.push(
       `.app-scenic-backdrop { background-color: ${backdropColor}; background-image: ${backdropLayer}; background-size: cover; background-position: center; background-repeat: no-repeat; }`
     );
 
-    // UI chrome sits on top of the backdrop; it stays translucent so the image shows,
     // UI chrome sits on top of the backdrop; it stays translucent so the image shows,
     // and (in "panels" mode) paints a pre-blurred copy where it intersects the image.
     const autoPaneAlpha = Math.min(1, Math.max(0, 1 - 0.4 * backgroundOptions.opacity));
@@ -485,10 +532,10 @@ function buildThemeCss(theme, imagePaths = {}) {
   // Sidebar surface with its own image/gradient.
   const hasSidebarPaint = Boolean(sidebarImage || sidebarOptions.gradient);
   if (hasSidebarPaint) {
-    const sidebarColor = themeBaseColor(sidebarOptions, t.background);
+    const sidebarColor = themeBackdropColor(sidebarOptions, t.background);
     const sidebarLayer = sidebarImage
-      ? `${themeTintLayer(sidebarOptions, t.background, 1 - sidebarOptions.opacity)}, ${sidebarImage}`
-      : themeTintLayer(sidebarOptions, t.background, 1);
+      ? `${themeTintLayer(sidebarOptions, t.background, 1 - sidebarOptions.opacity, false)}, ${sidebarImage}`
+      : themeTintLayer(sidebarOptions, t.background, 1, false);
     lines.push(
       `.sidebar-surface, .sidebar-rail { background-color: ${sidebarColor}; background-image: ${sidebarLayer}; background-size: cover; background-position: center; background-repeat: no-repeat; }`
     );
@@ -521,6 +568,37 @@ async function saveSettings(patch) {
   await pi.plugin.setSettings({ [SETTINGS_KEY]: settings });
 }
 
+// Asset files are content-addressed and rewritten on every apply, so an edited crop, a
+// changed blur or a removed image leaves the previous file behind. Only files carrying
+// this theme's own id may be pruned, so one theme can never delete another's assets.
+function themeAssetName(id) {
+  const escaped = String(id).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escaped}-(background|sidebar)(-frost)?-[0-9a-f]{16}\\.(png|jpg|webp)$`);
+}
+
+async function pruneThemeAssets(themeIdValue, keep = new Set()) {
+  if (!dataPath) return 0;
+  const assetDir = path.join(dataPath, "assets");
+  let entries;
+  try {
+    entries = await fs.readdir(assetDir);
+  } catch {
+    return 0;
+  }
+  const pattern = themeAssetName(themeIdValue);
+  let removed = 0;
+  for (const name of entries) {
+    if (!pattern.test(name) || keep.has(name)) continue;
+    try {
+      await fs.unlink(path.join(assetDir, name));
+      removed += 1;
+    } catch {
+      /* a locked file is retried on the next apply */
+    }
+  }
+  return removed;
+}
+
 async function persistThemeImages(theme) {
   const result = { background: "", sidebar: "", frostBackground: "", frostSidebar: "" };
   const jobs = [];
@@ -529,22 +607,35 @@ async function persistThemeImages(theme) {
     jobs.push({ key: name, field: name, suffix: "", uri: theme.images[name] });
     jobs.push({ key: name, field: frostField, suffix: "-frost", uri: theme.frostImages[name] });
   }
-  if (!jobs.some((job) => job.uri)) return result;
-  if (!dataPath) dataPath = await pi.plugin.getDataPath();
-  const assetDir = path.join(dataPath, "assets");
-  await fs.mkdir(assetDir, { recursive: true });
-  for (const job of jobs) {
-    if (!job.uri) continue;
-    const match = IMAGE_DATA_URI.exec(job.uri);
-    const bytes = Buffer.from(match[2].replace(/\s/g, ""), "base64");
-    if (!bytes.length || bytes.length > 3 * 1024 * 1024) throw fail("INVALID_IMAGE", `${job.key} is empty or too large.`);
-    const extension = match[1] === "jpeg" ? "jpg" : match[1];
-    const hash = crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-    const filename = `${theme.id}-${job.key}${job.suffix}-${hash}.${extension}`;
-    const absolute = path.join(assetDir, filename);
-    await fs.writeFile(absolute, bytes);
-    result[job.field] = absolute.replace(/\\/g, "/");
+  if (!dataPath) {
+    try {
+      dataPath = await pi.plugin.getDataPath();
+    } catch {
+      dataPath = null;
+    }
   }
+  if (!dataPath) return result;
+  const keep = new Set();
+  if (jobs.some((job) => job.uri)) {
+    const assetDir = path.join(dataPath, "assets");
+    await fs.mkdir(assetDir, { recursive: true });
+    for (const job of jobs) {
+      if (!job.uri) continue;
+      const match = IMAGE_DATA_URI.exec(job.uri);
+      const bytes = Buffer.from(match[2].replace(/\s/g, ""), "base64");
+      if (!bytes.length || bytes.length > 3 * 1024 * 1024) throw fail("INVALID_IMAGE", `${job.key} is empty or too large.`);
+      const extension = match[1] === "jpeg" ? "jpg" : match[1];
+      const hash = crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+      const filename = `${theme.id}-${job.key}${job.suffix}-${hash}.${extension}`;
+      const absolute = path.join(assetDir, filename);
+      await fs.writeFile(absolute, bytes);
+      keep.add(filename);
+      result[job.field] = absolute.replace(/\\/g, "/");
+    }
+  }
+  // Drops the previous revision of this theme's images (and everything, when the user
+  // cleared the images altogether).
+  await pruneThemeAssets(theme.id, keep);
   return result;
 }
 
@@ -589,6 +680,35 @@ async function onPanelInvoke(channel, payload) {
       }
       case "tc.list":
         return { ok: true, library: settings.library, hostThemes: await pi.themes.list() };
+      case "tc.remove": {
+        // Deleting a library entry has to reach both stores: the plugin settings keep a
+        // copy, and the host keeps the registered theme. Dropping only the editor copy
+        // left the theme in PI-Desktop's picker and re-registered it on the next load.
+        const requested = String(payload?.id ?? payload?.theme?.id ?? "").trim();
+        if (!requested) return { ok: false, code: "INVALID_ARGUMENT", message: "A theme id is required to remove a theme." };
+        const target = themeId(requested);
+        const wasApplied = Boolean(settings.lastApplied && themeId(settings.lastApplied.id) === target);
+        const library = settings.library.filter((item) => themeId(item?.id) !== target);
+        await saveSettings(wasApplied ? { library, lastApplied: null } : { library });
+        if (wasApplied) {
+          // Never leave the app pointing at a theme that is about to disappear.
+          try { await pi.app.setTheme("system"); } catch { /* older hosts */ }
+        }
+        let hostRemoved = false;
+        let hostError = "";
+        if (typeof pi.themes.remove === "function") {
+          try {
+            await pi.themes.remove(target);
+            hostRemoved = true;
+          } catch (error) {
+            // Already absent is the state we wanted; anything else is reported.
+            if (error?.code === "NOT_FOUND") hostRemoved = true;
+            else hostError = String(error?.message || error);
+          }
+        }
+        const prunedAssets = await pruneThemeAssets(target);
+        return { ok: true, id: target, library, wasApplied, hostRemoved, hostError, prunedAssets };
+      }
       default:
         return { ok: false, code: "UNSUPPORTED", message: `Unknown channel: ${channel}` };
     }

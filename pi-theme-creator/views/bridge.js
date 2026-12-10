@@ -16,6 +16,7 @@
   window.PI_PLUGIN = {
     applyTheme: (theme) => invoke("tc.apply", { theme }),
     saveTheme: (theme) => invoke("tc.save", { theme }),
+    removeTheme: (id) => invoke("tc.remove", { id }),
     getState: () => invoke("tc.hello", {}),
   };
 

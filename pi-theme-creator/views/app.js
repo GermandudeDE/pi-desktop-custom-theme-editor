@@ -2,11 +2,16 @@
   'use strict';
 
   const STORAGE_KEY = 'pi-theme-creator.library.v1';
-  const ROOT_KEYS = ['id', 'name', 'description', 'mode', 'tokens', 'tokensAlpha', 'glass', 'appearance', 'images', 'frostImages', 'sources', 'bakeVersion', 'imageOptions', 'customCss'];
+  const ROOT_KEYS = ['id', 'name', 'description', 'mode', 'tokens', 'tokensAlpha', 'glass', 'seeThrough', 'appearance', 'images', 'frostImages', 'sources', 'bakeVersion', 'imageOptions', 'customCss'];
+  // Tokens that paint a background; only these are scaled by the panel opacity.
+  // Stand-in for "other applications" behind the window, used only while the preview shows
+  // see-through panels.
+  const DESKTOP_BEHIND_WINDOW = 'linear-gradient(135deg, #223047 0 18%, #35455f 18% 37%, #26334a 37% 58%, #3c4c66 58% 78%, #212e44 78% 100%)';
+  const PANEL_TOKEN_KEYS = ['background', 'surface', 'surfaceAlt'];
   const TOKEN_KEYS = ['background', 'surface', 'surfaceAlt', 'text', 'textMuted', 'border', 'accent', 'accentText', 'success', 'warning', 'danger'];
   const APPEARANCE_KEYS = ['fontFamily', 'fontSize', 'radius', 'shadow'];
   const IMAGE_KEYS = ['background', 'sidebar'];
-  const IMAGE_OPTION_KEYS = ['opacity', 'color', 'crop', 'blur', 'frost', 'frostStrength', 'frostMode', 'frostFollow', 'frostBand', 'frostOpacity', 'frostFeather', 'gradient', 'look', 'frostLook', 'edge'];
+  const IMAGE_OPTION_KEYS = ['opacity', 'color', 'crop', 'blur', 'axisBlur', 'frost', 'frostStrength', 'frostMode', 'frostFollow', 'frostBand', 'frostOpacity', 'frostFeather', 'gradient', 'look', 'frostLook', 'edge'];
   const FROST_MODES = ['off', 'panels', 'sides', 'center'];
   const CROP_KEYS = ['x', 'y', 'w', 'h'];
   const GRADIENT_KEYS = ['from', 'to', 'angle', 'fromAlpha', 'toAlpha'];
@@ -15,7 +20,9 @@
   const GLASS_KEYS = ['pane', 'topbar', 'sidebar'];
   const DEFAULT_LOOK = Object.freeze({ brightness: 100, contrast: 100, saturate: 100 });
   const DEFAULT_EDGE = Object.freeze({ width: 0, color: '', alpha: 100, offset: 8 });
-  const DEFAULT_IMAGE_OPTIONS = Object.freeze({ opacity: 0.65, color: '', crop: null, blur: 0, frost: 0, frostStrength: 100, frostMode: 'panels', frostFollow: true, frostBand: 18, gradient: null, frostOpacity: 100, frostFeather: 0, look: DEFAULT_LOOK, frostLook: DEFAULT_LOOK, edge: DEFAULT_EDGE });
+  const DEFAULT_AXIS_BLUR = Object.freeze({ strength: 0, angle: 180 });
+  const DEFAULT_IMAGE_OPTIONS = Object.freeze({ opacity: 0.65, color: '', crop: null, blur: 0, axisBlur: DEFAULT_AXIS_BLUR, frost: 0, frostStrength: 100, frostMode: 'panels', frostFollow: true, frostBand: 18, gradient: null, frostOpacity: 100, frostFeather: 0, look: DEFAULT_LOOK, frostLook: DEFAULT_LOOK, edge: DEFAULT_EDGE });
+  const AXIS_BLUR_KEYS = ['strength', 'angle'];
   const MAX_BLUR = 60;
   // Bump when the image baking pipeline changes so stored images are re-processed.
   const BAKE_VERSION = 2;
@@ -65,6 +72,8 @@
   let draft = clone(DEFAULT_THEME);
   let baseline = clone(DEFAULT_THEME);
   let library = loadLibrary();
+  // Last library array that was rendered; the list is rebuilt only when this changes.
+  let renderedLibrary = null;
   let applying = false;
   let confirmResolver = null;
   let colorControls = new Map();
@@ -72,6 +81,24 @@
   let cropSession = null;
   let previewChatWidth = 760;
   let previewChatWidthTouched = false;
+  // Pane measurement is throttled so it never forces a layout on every keystroke.
+  let lastPaneMeasureAt = 0;
+  // Last value written per element/property; identical writes are skipped. Without this, every
+  // edit re-applied background layers carrying megabyte data URIs.
+  const appliedStyles = new WeakMap();
+
+  function setStyle(element, property, value) {
+    if (!element) return;
+    let cache = appliedStyles.get(element);
+    if (!cache) {
+      cache = new Map();
+      appliedStyles.set(element, cache);
+    }
+    if (cache.get(property) === value) return;
+    cache.set(property, value);
+    if (property.startsWith('--')) element.style.setProperty(property, value);
+    else element.style[property] = value;
+  }
   const dom = {
     workspace: document.getElementById('workspace'),
     editorTab: document.getElementById('editorTab'),
@@ -89,6 +116,8 @@
     modeInputs: Array.from(document.querySelectorAll('input[name="themeMode"]')),
     colorFields: document.getElementById('colorFields'),
     contrastSummary: document.getElementById('contrastSummary'),
+    panelSeeThrough: document.getElementById('panelSeeThrough'),
+    panelSeeThroughOutput: document.getElementById('panelSeeThroughOutput'),
     glassControls: Object.fromEntries(GLASS_KEYS.map((key) => {
       const suffix = `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
       return [key, {
@@ -342,7 +371,8 @@
       ])),
       bakeVersion: Number.isInteger(source.bakeVersion) && source.bakeVersion > 0 ? Math.min(source.bakeVersion, 100000) : 0,
       imageOptions: Object.fromEntries(IMAGE_KEYS.map((key) => [key, normalizeImageOptions(sourceImageOptions[key])])),
-      customCss: typeof source.customCss === 'string' ? source.customCss.slice(0, 50000) : ''
+      seeThrough: normalizePanelOpacity(source.seeThrough),
+    customCss: typeof source.customCss === 'string' ? source.customCss.slice(0, 50000) : ''
     };
   }
 
@@ -364,7 +394,8 @@
       frostFeather: normalizeByte(source.frostFeather, 120, 0),
       look: normalizeLookValue(source.look),
       frostLook: normalizeLookValue(source.frostLook),
-      edge: normalizeEdgeValue(source.edge)
+      edge: normalizeEdgeValue(source.edge),
+      axisBlur: normalizeAxisBlur(source.axisBlur)
     };
   }
 
@@ -389,6 +420,17 @@
     };
   }
 
+  // A blur that ramps along an axis: 0 = off, strength is the blur at the far end.
+  function normalizeAxisBlur(value) {
+    const source = isObject(value) ? value : {};
+    const strength = Number(source.strength);
+    const angle = Number(source.angle);
+    return {
+      strength: Number.isFinite(strength) ? clamp(Math.round(strength), 0, MAX_BLUR) : DEFAULT_AXIS_BLUR.strength,
+      angle: Number.isFinite(angle) ? ((Math.round(angle) % 360) + 360) % 360 : DEFAULT_AXIS_BLUR.angle
+    };
+  }
+
   function normalizeByte(value, max, fallback) {
     const numeric = Number(value);
     return Number.isFinite(numeric) ? clamp(Math.round(numeric), 0, max) : fallback;
@@ -397,6 +439,12 @@
   function normalizeBlurValue(value) {
     const numeric = Number(value);
     return Number.isFinite(numeric) ? clamp(Math.round(numeric), 0, 60) : 0;
+  }
+
+  // Panel opacity: 0 = opaque app (the default), 100 = panels fully transparent.
+  function normalizePanelOpacity(value) {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? clamp(Math.round(numeric), 0, 100) : 0;
   }
 
   function normalizePercentValue(value) {
@@ -463,11 +511,15 @@
     return `rgba(${parseInt(hexColor.slice(1, 3), 16)}, ${parseInt(hexColor.slice(3, 5), 16)}, ${parseInt(hexColor.slice(5, 7), 16)}, ${amount})`;
   }
 
-  function tintLayerCss(key, alpha) {
+  // `scaleGradient` keeps stop alphas verbatim for the backdrop paint, so a gradient can
+  // run solid -> clear exactly as authored. The surface layers pass true because they sit
+  // over the frosted backdrop and must stay translucent enough to show it.
+  function tintLayerCss(key, alpha, scaleGradient = true) {
     const gradient = imageOptionsFor(key).gradient;
     if (gradient) {
-      const fromAlpha = alpha * clamp(Number(gradient.fromAlpha ?? 100) / 100, 0, 1);
-      const toAlpha = alpha * clamp(Number(gradient.toAlpha ?? 100) / 100, 0, 1);
+      const scale = scaleGradient ? alpha : 1;
+      const fromAlpha = scale * clamp(Number(gradient.fromAlpha ?? 100) / 100, 0, 1);
+      const toAlpha = scale * clamp(Number(gradient.toAlpha ?? 100) / 100, 0, 1);
       return `linear-gradient(${gradient.angle}deg, ${rgbaCss(gradient.from, fromAlpha)}, ${rgbaCss(gradient.to, toAlpha)})`;
     }
     const tint = rgbaCss(imageBaseColor(key), alpha);
@@ -484,10 +536,24 @@
     return `linear-gradient(${gradient.angle}deg, ${rgbaCss(gradient.from, fromAlpha)}, ${rgbaCss(gradient.to, toAlpha)}), ${checker}`;
   }
 
+  // A gradient with a transparent stop must show what is behind the backdrop, so the solid
+  // backing colour drops out instead of refilling the "clear" end.
+  function backdropSolidColor(key) {
+    const gradient = imageOptionsFor(key).gradient;
+    if (gradient) {
+      const lowest = Math.min(
+        clamp(Number(gradient.fromAlpha ?? 100), 0, 100),
+        clamp(Number(gradient.toAlpha ?? 100), 0, 100)
+      );
+      if (lowest < 100) return 'transparent';
+    }
+    return imageBaseColor(key);
+  }
+
   function imageBackdrop(key, dataUri) {
     return {
-      color: imageBaseColor(key),
-      layers: `${tintLayerCss(key, 1 - imageOptionsFor(key).opacity)}, url("${dataUri}") center / cover no-repeat`
+      color: backdropSolidColor(key),
+      layers: `${tintLayerCss(key, 1 - imageOptionsFor(key).opacity, false)}, url("${dataUri}") center / cover no-repeat`
     };
   }
 
@@ -496,15 +562,25 @@
     const auto = Math.min(1, Math.max(0, 1 - 0.4 * imageOptionsFor('background').opacity + extra));
     const value = draft.glass ? draft.glass[glassKey] : null;
     const numeric = Number(value);
-    if (value === null || value === undefined || value === '' || !Number.isFinite(numeric)) return auto;
-    return clamp(Math.round(numeric), 0, 100) / 100;
+    const base = value === null || value === undefined || value === '' || !Number.isFinite(numeric)
+      ? auto
+      : clamp(Math.round(numeric), 0, 100) / 100;
+    // Panel opacity opens the whole app up to the window, surfaces included.
+    return base * panelScale();
   }
 
-  // Token colour as the theme will emit it: plain hex until a transparency is set.
+  // 1 = opaque (default), 0 = panels fully transparent.
+  function panelScale() {
+    return 1 - normalizePanelOpacity(draft.seeThrough) / 100;
+  }
+
+  // Token colour as the theme will emit it: plain hex until a transparency is set. The
+  // background-bearing tokens also carry the panel-opacity scale, exactly like the backend.
   function tokenCssValue(key) {
     const numeric = Number(draft.tokensAlpha ? draft.tokensAlpha[key] : 100);
     const amount = Number.isFinite(numeric) ? clamp(Math.round(numeric), 0, 100) : 100;
-    return amount >= 100 ? draft.tokens[key] : rgbaCss(draft.tokens[key], amount / 100);
+    const scaled = PANEL_TOKEN_KEYS.includes(key) ? amount * panelScale() : amount;
+    return scaled >= 100 ? draft.tokens[key] : rgbaCss(draft.tokens[key], scaled / 100);
   }
 
   function tokenAlphaOf(key) {
@@ -543,11 +619,14 @@
     const errors = [];
     if (!isObject(input)) return { valid: false, errors: ['Theme must be a JSON object.'], theme: null };
 
-    checkKeys(input, ROOT_KEYS, 'Theme', errors, ['images', 'frostImages', 'sources', 'bakeVersion', 'imageOptions', 'tokensAlpha', 'glass']);
+    checkKeys(input, ROOT_KEYS, 'Theme', errors, ['images', 'frostImages', 'sources', 'bakeVersion', 'imageOptions', 'tokensAlpha', 'glass', 'seeThrough']);
     if (typeof input.id !== 'string' || !input.id.trim() || input.id.length > 120) errors.push('id must be a non-empty string up to 120 characters.');
     if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 80) errors.push('name must be a non-empty string up to 80 characters.');
     if (typeof input.description !== 'string' || input.description.length > 500) errors.push('description must be a string up to 500 characters.');
     if (input.mode !== 'dark' && input.mode !== 'light') errors.push('mode must be "dark" or "light".');
+    if (input.seeThrough !== undefined && input.seeThrough !== null && (!Number.isInteger(input.seeThrough) || input.seeThrough < 0 || input.seeThrough > 100)) {
+      errors.push('seeThrough must be an integer from 0 to 100.');
+    }
 
     if (!isObject(input.tokens)) {
       errors.push('tokens must be an object.');
@@ -623,7 +702,7 @@
             errors.push(`imageOptions.${key} must be an object.`);
             continue;
           }
-          checkKeys(options, IMAGE_OPTION_KEYS, `imageOptions.${key}`, errors, ['blur', 'frost', 'frostStrength', 'frostMode', 'frostFollow', 'frostBand', 'frostOpacity', 'frostFeather', 'gradient', 'look', 'frostLook', 'edge']);
+    checkKeys(options, IMAGE_OPTION_KEYS, `imageOptions.${key}`, errors, ['blur', 'axisBlur', 'frost', 'frostStrength', 'frostMode', 'frostFollow', 'frostBand', 'frostOpacity', 'frostFeather', 'gradient', 'look', 'frostLook', 'edge']);
           if (typeof options.opacity !== 'number' || !Number.isFinite(options.opacity) || options.opacity < 0 || options.opacity > 1) {
             errors.push(`imageOptions.${key}.opacity must be a number from 0 to 1.`);
           }
@@ -697,6 +776,19 @@
               const min = field === 'saturate' ? 0 : 20;
               if (value !== undefined && value !== null && (!Number.isInteger(value) || value < min || value > 200)) {
                 errors.push(`imageOptions.${key}.${lookKey}.${field} must be an integer from ${min} to 200.`);
+              }
+            }
+          }
+          if (options.axisBlur !== undefined && options.axisBlur !== null) {
+            if (!isObject(options.axisBlur)) {
+              errors.push(`imageOptions.${key}.axisBlur must be an object.`);
+            } else {
+              checkKeys(options.axisBlur, AXIS_BLUR_KEYS, `imageOptions.${key}.axisBlur`, errors, AXIS_BLUR_KEYS);
+              if (options.axisBlur.strength !== undefined && options.axisBlur.strength !== null && (!Number.isInteger(options.axisBlur.strength) || options.axisBlur.strength < 0 || options.axisBlur.strength > MAX_BLUR)) {
+                errors.push(`imageOptions.${key}.axisBlur.strength must be an integer from 0 to ${MAX_BLUR}.`);
+              }
+              if (options.axisBlur.angle !== undefined && options.axisBlur.angle !== null && (!Number.isInteger(options.axisBlur.angle) || options.axisBlur.angle < 0 || options.axisBlur.angle > 360)) {
+                errors.push(`imageOptions.${key}.axisBlur.angle must be an integer from 0 to 360.`);
               }
             }
           }
@@ -810,6 +902,7 @@
   function replaceDraft(theme, options = {}) {
     draft = clone(theme);
     baseline = options.baseline ? clone(options.baseline) : clone(DEFAULT_THEME);
+    baselineSignature = themeSignature(baseline);
     cancelPendingImages();
     syncControls();
     updateDerived();
@@ -820,9 +913,13 @@
     const frame = dom.previewFrame;
     if (!frame || !frame.contentDocument) return;
     const doc = frame.contentDocument;
-    doc.open();
-    doc.write(PREVIEW_SHELL);
-    doc.close();
+    // The shell is static markup. Rewriting it on every keystroke tore the preview document
+    // down and re-parsed it each time, so build it once and only restyle it afterwards.
+    if (!doc.head || !doc.head.querySelector('meta[name="tc-preview-shell"]')) {
+      doc.open();
+      doc.write(PREVIEW_SHELL);
+      doc.close();
+    }
 
     const root = doc.documentElement;
     const body = doc.body;
@@ -847,22 +944,35 @@
     const backgroundFrost = safeImageCss(draft.frostImages.background);
     const sidebarFrost = safeImageCss(draft.frostImages.sidebar);
     const backgroundGradient = imageOptionsFor('background').gradient;
+    // The app paints its own background behind the scenery layer, so the preview must too;
+    // otherwise a transparent gradient stop reveals the panel's colour instead of the theme
+    // background it will really sit on.
+    // When the panels are see-through, stand in for another application behind the window so
+    // the editor shows the effect instead of a flat colour.
+    const seeThroughNow = normalizePanelOpacity(draft.seeThrough);
+    if (seeThroughNow > 0) {
+      setStyle(root, 'backgroundColor', '#0b0d10');
+      setStyle(root, 'backgroundImage', DESKTOP_BEHIND_WINDOW);
+    } else {
+      setStyle(root, 'backgroundColor', draft.tokens.background);
+      setStyle(root, 'backgroundImage', 'none');
+    }
     if (backgroundImage) {
       const backdrop = imageBackdrop('background', backgroundImage);
-      body.style.background = backdrop.layers;
-      body.style.backgroundColor = backdrop.color;
+      setStyle(body, 'background', backdrop.layers);
+      setStyle(body, 'backgroundColor', backdrop.color);
     } else if (backgroundGradient) {
-      body.style.background = tintLayerCss('background', 1);
-      body.style.backgroundColor = imageBaseColor('background');
+      setStyle(body, 'background', tintLayerCss('background', 1, false));
+      setStyle(body, 'backgroundColor', backdropSolidColor('background'));
     } else {
-      body.style.background = draft.tokens.background;
+      setStyle(body, 'background', draft.tokens.background);
     }
     const sidebar = doc.querySelector('.sidebar');
     if (sidebar) {
       if (sidebarImage) {
         const backdrop = imageBackdrop('sidebar', sidebarImage);
-        sidebar.style.background = backdrop.layers;
-        sidebar.style.backgroundColor = backdrop.color;
+        setStyle(sidebar, 'background', backdrop.layers);
+        setStyle(sidebar, 'backgroundColor', backdrop.color);
       } else if (backgroundImage || backgroundGradient) {
         // The sidebar only receives the baked frost in "panels" placement, which is what
         // the emitted CSS does; banded placement leaves it with a plain tint.
@@ -872,10 +982,10 @@
         const layer = frostSource
           ? `${tintLayerCss('background', paneAlpha('sidebar'))}, url("${frostSource}") center / cover no-repeat fixed`
           : tintLayerCss('background', paneAlpha('sidebar'));
-        sidebar.style.background = layer;
+        setStyle(sidebar, 'background', layer);
       } else {
-        sidebar.style.backgroundColor = draft.tokens.surface;
-        sidebar.style.backgroundImage = 'none';
+        setStyle(sidebar, 'backgroundColor', draft.tokens.surface);
+        setStyle(sidebar, 'backgroundImage', 'none');
       }
     }
     const mainPane = doc.querySelector('.main');
@@ -887,9 +997,9 @@
         const layer = frostMode === 'panels' && backgroundFrost
           ? `${tintLayerCss('background', paneAlpha('pane'))}, url("${backgroundFrost}") center / cover no-repeat fixed`
           : tintLayerCss('background', paneAlpha('pane'));
-        mainPane.style.background = layer;
+        setStyle(mainPane, 'background', layer);
       } else {
-        mainPane.style.background = 'none';
+        setStyle(mainPane, 'background', 'none');
       }
     }
     if (frostLayer) {
@@ -913,7 +1023,7 @@
         const frostOpacity = Math.max(0, Math.min(100, Math.round(Number(frostOptions.frostOpacity ?? 100))));
         frostLayer.style.display = 'block';
         frostLayer.style.opacity = frostOpacity < 100 ? String(frostOpacity / 100) : '';
-        frostLayer.style.backgroundImage = `${tintLayerCss('background', paneAlpha('pane'))}, url("${backgroundFrost}")`;
+        setStyle(frostLayer, 'backgroundImage', `${tintLayerCss('background', paneAlpha('pane'))}, url("${backgroundFrost}")`);
         frostLayer.style.backgroundAttachment = 'fixed';
         frostLayer.style.backgroundSize = 'cover';
         frostLayer.style.backgroundPosition = 'center';
@@ -930,7 +1040,9 @@
       // Until the user touches the slider, size the demo column to the preview pane so the
       // band is actually visible in a narrow work panel (the expression itself is identical
       // to the one the theme emits).
-      if (!previewChatWidthTouched) {
+      if (!previewChatWidthTouched && Date.now() - lastPaneMeasureAt > 250) {
+        // Measuring inside the style-write path forced a layout on every keystroke.
+        lastPaneMeasureAt = Date.now();
         const paneWidth = Math.round(mainPane.getBoundingClientRect?.().width || 0);
         if (paneWidth > 0) {
           previewChatWidth = clamp(Math.round(paneWidth * 0.62), 360, 1100);
@@ -938,16 +1050,20 @@
           if (dom.previewChatWidthOutput) dom.previewChatWidthOutput.textContent = `${previewChatWidth} px`;
         }
       }
-      mainPane.style.setProperty('--preview-chat-width', `${previewChatWidth}px`);
+      setStyle(mainPane, '--preview-chat-width', `${previewChatWidth}px`);
     }
     body.style.setProperty('--pi-font-size', `${draft.appearance.fontSize}px`);
     body.style.setProperty('--pi-radius', `${draft.appearance.radius}px`);
     body.style.setProperty('--pi-shadow', draft.appearance.shadow ? '0 12px 28px rgba(0, 0, 0, 0.2)' : 'none');
 
-    const customStyle = doc.createElement('style');
-    customStyle.id = 'theme-creator-custom-css';
-    customStyle.textContent = draft.customCss;
-    doc.head.appendChild(customStyle);
+    let customStyle = typeof doc.getElementById === 'function' ? doc.getElementById('theme-creator-custom-css') : null;
+    if (!customStyle) {
+      customStyle = doc.createElement('style');
+      customStyle.id = 'theme-creator-custom-css';
+      doc.head.appendChild(customStyle);
+    }
+    // Re-appending a style node per edit leaked one into the preview document each time.
+    if (customStyle.textContent !== draft.customCss) customStyle.textContent = draft.customCss;
     dom.renderStatus.textContent = 'Preview ready';
   }
 
@@ -993,6 +1109,11 @@
 
   // Surface glass: null means "derive from the image opacity" (see paneAlpha).
   function syncGlassControls() {
+    const seeThroughValue = normalizePanelOpacity(draft.seeThrough);
+    if (dom.panelSeeThrough) {
+      dom.panelSeeThrough.value = String(seeThroughValue);
+      if (dom.panelSeeThroughOutput) dom.panelSeeThroughOutput.textContent = `${seeThroughValue}%`;
+    }
     for (const key of GLASS_KEYS) {
       const controls = dom.glassControls ? dom.glassControls[key] : null;
       if (!controls) continue;
@@ -1034,8 +1155,11 @@
     input.disabled = false;
     preview.hidden = !value;
     placeholder.hidden = Boolean(value);
-    if (value) preview.src = value;
-    else preview.removeAttribute('src');
+    if (value) {
+      // Re-assigning a megabyte-sized data URI restarts the image load on every slider
+      // event, so only touch the element when the picture actually changed.
+      if (preview.getAttribute('src') !== value) preview.src = value;
+    } else preview.removeAttribute('src');
     removeButton.disabled = !value;
     status.classList.remove('is-error');
     const tags = [];
@@ -1058,6 +1182,14 @@
     settings.blurRange.value = String(options.blur);
     settings.blurNumber.value = String(options.blur);
     settings.blurOutput.textContent = `${options.blur} px`;
+    const axisBlur = { ...DEFAULT_AXIS_BLUR, ...(isObject(options.axisBlur) ? options.axisBlur : {}) };
+    if (settings.axisBlurRange) {
+      settings.axisBlurRange.value = String(axisBlur.strength);
+      if (settings.axisBlurNumber) settings.axisBlurNumber.value = String(axisBlur.strength);
+      if (settings.axisBlurOutput) settings.axisBlurOutput.textContent = `${axisBlur.strength} px`;
+      if (settings.axisBlurAngle) settings.axisBlurAngle.value = String(axisBlur.angle);
+      if (settings.axisBlurAngleOutput) settings.axisBlurAngleOutput.textContent = `${axisBlur.angle}°`;
+    }
     settings.frostRange.value = String(options.frost);
     settings.frostNumber.value = String(options.frost);
     settings.frostOutput.textContent = `${options.frost} px`;
@@ -1214,6 +1346,21 @@
           <input id="${id}BlurNumber" type="number" min="0" max="${MAX_BLUR}" step="1" aria-label="${label} image blur in pixels">
         </div>
       </div>
+      <div class="image-setting image-axis-blur">
+        <div class="range-label">
+          <label for="${id}AxisBlur">Directional blur</label>
+          <output id="${id}AxisBlurOutput" for="${id}AxisBlur ${id}AxisBlurNumber">0 px</output>
+        </div>
+        <div class="range-controls">
+          <input id="${id}AxisBlur" type="range" min="0" max="${MAX_BLUR}" step="1" aria-label="${label} directional blur in pixels">
+          <input id="${id}AxisBlurNumber" type="number" min="0" max="${MAX_BLUR}" step="1" aria-label="${label} directional blur in pixels">
+        </div>
+        <div class="range-controls gradient-angle">
+          <input id="${id}AxisBlurAngle" type="range" min="0" max="360" step="15" aria-label="${label} directional blur angle">
+          <output id="${id}AxisBlurAngleOutput" for="${id}AxisBlurAngle">180°</output>
+        </div>
+        <p class="field-help">Sharp at one end, blurred at the other, along this angle. Baked into the image once.</p>
+      </div>
       <div class="image-setting image-look-setting">
         <div class="range-label"><span>Image look</span></div>
         ${LOOK_KEYS.map((field) => lookSlider('Look', field, 'image')).join('')}
@@ -1316,10 +1463,18 @@
       </div>
       <div class="image-setting image-gradient-row" data-image-gradient-row hidden>
         <div class="gradient-swatches">
-          <input id="${id}GradientFrom" type="color" aria-label="${label} gradient start color">
-          <input id="${id}GradientTo" type="color" aria-label="${label} gradient end color">
-          <input id="${id}GradientFromAlpha" class="alpha-input" type="number" min="0" max="100" step="1" aria-label="${label} gradient start opacity percent">
-          <input id="${id}GradientToAlpha" class="alpha-input" type="number" min="0" max="100" step="1" aria-label="${label} gradient end opacity percent">
+          <span class="gradient-stop">
+            <input id="${id}GradientFrom" type="color" aria-label="${label} gradient start color">
+            <input id="${id}GradientFromAlpha" class="alpha-input" type="number" min="0" max="100" step="1" aria-label="${label} gradient start opacity percent">
+            <span class="alpha-suffix" aria-hidden="true">%</span>
+            <span class="gradient-stop-label">Start</span>
+          </span>
+          <span class="gradient-stop">
+            <input id="${id}GradientTo" type="color" aria-label="${label} gradient end color">
+            <input id="${id}GradientToAlpha" class="alpha-input" type="number" min="0" max="100" step="1" aria-label="${label} gradient end opacity percent">
+            <span class="alpha-suffix" aria-hidden="true">%</span>
+            <span class="gradient-stop-label">End</span>
+          </span>
           <span class="gradient-preview" data-image-gradient-preview aria-hidden="true"></span>
         </div>
         <div class="range-controls gradient-angle">
@@ -1369,6 +1524,11 @@
       gradientToAlpha: host.querySelector(`#${id}GradientToAlpha`),
       gradientAngleOutput: host.querySelector(`#${id}GradientAngleOutput`),
       gradientPreview: host.querySelector('[data-image-gradient-preview]'),
+      axisBlurRange: host.querySelector(`#${id}AxisBlur`),
+      axisBlurNumber: host.querySelector(`#${id}AxisBlurNumber`),
+      axisBlurOutput: host.querySelector(`#${id}AxisBlurOutput`),
+      axisBlurAngle: host.querySelector(`#${id}AxisBlurAngle`),
+      axisBlurAngleOutput: host.querySelector(`#${id}AxisBlurAngleOutput`),
       cropButton: host.querySelector('[data-image-action="crop"]'),
       cropState: host.querySelector('[data-image-crop-state]'),
       look: lookControls('Look'),
@@ -1402,6 +1562,17 @@
     };
     settings.blurRange.addEventListener('input', () => commitBlur(settings.blurRange.value));
     settings.blurNumber.addEventListener('input', () => commitBlur(settings.blurNumber.value));
+    const commitAxisBlur = (raw) => {
+      const numeric = Number(raw);
+      if (!Number.isFinite(numeric)) {
+        syncImageControl(controls);
+        return;
+      }
+      setAxisBlur(controls, 'strength', clamp(Math.round(numeric), 0, MAX_BLUR));
+    };
+    if (settings.axisBlurRange) settings.axisBlurRange.addEventListener('input', () => commitAxisBlur(settings.axisBlurRange.value));
+    if (settings.axisBlurNumber) settings.axisBlurNumber.addEventListener('input', () => commitAxisBlur(settings.axisBlurNumber.value));
+    if (settings.axisBlurAngle) settings.axisBlurAngle.addEventListener('input', () => setAxisBlur(controls, 'angle', clamp(Math.round(Number(settings.axisBlurAngle.value) || 0), 0, 360)));
     const commitFrost = (raw) => {
       const numeric = Number(raw);
       if (!Number.isFinite(numeric)) {
@@ -1597,6 +1768,17 @@
     scheduleRebuild(controls);
   }
 
+  function setAxisBlur(controls, field, value) {
+    const current = imageOptionsFor(controls.key).axisBlur || DEFAULT_AXIS_BLUR;
+    const numeric = Number(value);
+    const next = field === 'angle'
+      ? { angle: Number.isFinite(numeric) ? ((Math.round(numeric) % 360) + 360) % 360 : current.angle }
+      : { strength: Number.isFinite(numeric) ? clamp(Math.round(numeric), 0, MAX_BLUR) : current.strength };
+    patchImageOptions(controls, { axisBlur: { ...current, ...next } });
+    // The ramp itself is baked, so a new angle needs a re-bake just like a new strength.
+    scheduleRebuild(controls);
+  }
+
   function scheduleRebuild(controls) {
     if (!safeImageCss(draft.images[controls.key]) && !controls.sourceData) return;
     controls.rebuildToken = (controls.rebuildToken || 0) + 1;
@@ -1621,7 +1803,11 @@
       const looked = hasLookValue(options.look) ? await filterDataUri(cropped, lookFilterCss(options.look)) : cropped;
       if (token !== controls.rebuildToken) return;
       const sharpSource = options.blur > 0 ? await blurDataUri(looked, options.blur) : looked;
-      const optimized = options.blur > 0 || looked !== cropped ? sharpSource : await optimizeImage(sharpSource);
+      const axis = { ...DEFAULT_AXIS_BLUR, ...(isObject(options.axisBlur) ? options.axisBlur : {}) };
+      const rampedSource = axis.strength > 0 ? await axisBlurDataUri(sharpSource, axis.strength, axis.angle) : sharpSource;
+      if (token !== controls.rebuildToken) return;
+      const baked = options.blur > 0 || axis.strength > 0 || looked !== cropped;
+      const optimized = baked ? rampedSource : await optimizeImage(rampedSource);
       if (token !== controls.rebuildToken) return;
       const sharp = safeImageCss(optimized) ? optimized : sharpSource;
       if (!safeImageCss(sharp)) throw new Error('The blurred image is too large. Try a smaller image.');
@@ -1771,6 +1957,56 @@
       context.globalAlpha = 1;
       return canvas.toDataURL('image/webp', 0.86);
     });
+  }
+
+  // Directional blur: a copy blurred by `strength`, revealed along `angle`, so one end of
+  // the image stays sharp while the other softens. Uses the CSS angle convention (0deg
+  // points up) so it agrees with the gradient angle control beside it. Baked once.
+  function axisBlurDataUri(baseUri, strength, angle) {
+    const amount = clamp(Number(strength) || 0, 0, MAX_BLUR);
+    if (amount <= 0) return Promise.resolve(baseUri);
+    const load = (source) => new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('The image could not be decoded.'));
+      image.src = source;
+    });
+    return blurDataUri(baseUri, amount)
+      .then((blurredUri) => Promise.all([load(baseUri), load(blurredUri)]))
+      .then(([sharp, blurred]) => {
+        const width = Math.max(1, sharp.naturalWidth);
+        const height = Math.max(1, sharp.naturalHeight);
+        const makeCanvas = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          return canvas;
+        };
+        const maskCanvas = makeCanvas();
+        const maskContext = maskCanvas.getContext('2d');
+        if (!maskContext) throw new Error('Canvas is unavailable.');
+        maskContext.drawImage(blurred, 0, 0, width, height);
+        // Keep only what the ramp covers: clear at the axis start, opaque at its end.
+        maskContext.globalCompositeOperation = 'destination-in';
+        const radians = ((Number(angle) || 0) % 360) * Math.PI / 180;
+        const dirX = Math.sin(radians);
+        const dirY = -Math.cos(radians);
+        const half = Math.max(1, Math.abs(width * dirX) + Math.abs(height * dirY)) / 2;
+        const gradient = maskContext.createLinearGradient(
+          width / 2 - dirX * half, height / 2 - dirY * half,
+          width / 2 + dirX * half, height / 2 + dirY * half
+        );
+        gradient.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        gradient.addColorStop(1, 'rgba(0, 0, 0, 1)');
+        maskContext.fillStyle = gradient;
+        maskContext.fillRect(0, 0, width, height);
+        const out = makeCanvas();
+        const context = out.getContext('2d');
+        if (!context) throw new Error('Canvas is unavailable.');
+        context.drawImage(sharp, 0, 0, width, height);
+        context.drawImage(maskCanvas, 0, 0);
+        return out.toDataURL('image/webp', 0.86);
+      });
   }
 
   function cropDataUri(dataUri, rect) {
@@ -2313,8 +2549,28 @@
     dom.miniSwatches.replaceChildren(...swatches);
   }
 
+  // Comparing whole drafts meant copying every image (megabytes) on each keystroke. Image
+  // payloads are reduced to a cheap identity signature; everything else is small.
+  function imageSignature(value) {
+    return value ? `${value.length}:${value.slice(0, 24)}:${value.slice(-24)}` : '';
+  }
+
+  function themeSignature(theme) {
+    const images = theme.images || {};
+    const frostImages = theme.frostImages || {};
+    const sources = theme.sources || {};
+    return JSON.stringify({
+      ...theme,
+      images: Object.fromEntries(IMAGE_KEYS.map((key) => [key, imageSignature(images[key])])),
+      frostImages: Object.fromEntries(IMAGE_KEYS.map((key) => [key, imageSignature(frostImages[key])])),
+      sources: Object.fromEntries(IMAGE_KEYS.map((key) => [key, imageSignature(sources[key])]))
+    });
+  }
+
+  let baselineSignature = themeSignature(baseline);
+
   function isDirty() {
-    return JSON.stringify(draft) !== JSON.stringify(baseline);
+    return themeSignature(draft) !== baselineSignature;
   }
 
   function updateDirtyState() {
@@ -2361,10 +2617,20 @@
     updatePresetState();
   }
 
+  // Presets never carry images, so compare the fields a preset actually defines instead of
+  // stringifying the whole draft once per preset button on every edit.
+  function presetSignature(value) {
+    return JSON.stringify({
+      id: value.id, name: value.name, description: value.description, mode: value.mode,
+      tokens: value.tokens, appearance: value.appearance, customCss: value.customCss
+    });
+  }
+
   function updatePresetState() {
+    const draftPreset = presetSignature(draft);
     for (const button of dom.presetGrid.querySelectorAll('[data-preset-id]')) {
       const preset = PRESETS.find((item) => item.id === button.dataset.presetId);
-      button.setAttribute('aria-pressed', String(Boolean(preset) && JSON.stringify(preset) === JSON.stringify(draft)));
+      button.setAttribute('aria-pressed', String(Boolean(preset) && presetSignature(preset) === draftPreset));
     }
   }
 
@@ -2394,6 +2660,10 @@
   }
 
   function renderLibrary() {
+    // The list only depends on `library`, which is replaced (never mutated) when it changes;
+    // rebuilding it on every draft edit was one of the two hot paths in the editor.
+    if (library === renderedLibrary) return;
+    renderedLibrary = library;
     dom.libraryCount.textContent = String(library.length);
     dom.libraryList.replaceChildren();
 
@@ -2413,7 +2683,7 @@
     for (const theme of library) {
       const item = document.createElement('article');
       item.className = 'library-item';
-      item.classList.toggle('is-current', theme.id === draft.id && JSON.stringify(theme) === JSON.stringify(draft));
+      item.classList.toggle('is-current', theme.id === draft.id && !isDirty());
 
       const top = document.createElement('div');
       top.className = 'library-item-top';
@@ -2469,7 +2739,7 @@
     const duplicate = clone(theme);
     duplicate.id = uid();
     duplicate.name = `${theme.name} copy`.slice(0, 80);
-    library.unshift(duplicate);
+    library = [duplicate, ...library];
     const persisted = persistLibrary();
     renderLibrary();
     notify(persisted ? `Duplicated “${theme.name}”.` : 'Duplicate created for this session; browser storage is unavailable.', persisted ? 'success' : 'warning');
@@ -2486,7 +2756,13 @@
     library = library.filter((item) => item.id !== theme.id);
     const persisted = persistLibrary();
     renderLibrary();
-    notify(persisted ? `Deleted “${theme.name}”.` : 'Removed for this session; browser storage is unavailable.', persisted ? 'success' : 'warning');
+    // A local delete alone leaves the theme registered with PI-Desktop, where it keeps
+    // showing up in the theme picker (and is re-registered the next time the plugin loads).
+    const removal = await removeFromHost(theme.id);
+    const warning = (removal && removal.hostError) || (removal && removal.ok === false ? removal.message : '');
+    if (warning) notify(`Removed “${theme.name}” here, but PI-Desktop still lists it: ${warning}`, 'warning');
+    else if (removal && removal.wasApplied) notify(`Deleted “${theme.name}”. PI-Desktop is back on the system theme.`, 'success');
+    else notify(persisted ? `Deleted “${theme.name}”.` : 'Removed for this session; browser storage is unavailable.', persisted ? 'success' : 'warning');
   }
 
   function saveTheme() {
@@ -2495,6 +2771,7 @@
     library = [theme, ...library.filter((item) => item.id !== theme.id)];
     const persisted = persistLibrary();
     baseline = clone(theme);
+    baselineSignature = themeSignature(baseline);
     updateDirtyState();
     renderLibrary();
     emit('theme-creator:save', { theme: clone(theme), library: clone(library) });
@@ -2540,6 +2817,18 @@
   function getHostBridge() {
     const bridge = window.PI_PLUGIN;
     return isObject(bridge) && typeof bridge.applyTheme === 'function' ? bridge : null;
+  }
+
+  // Mirrors a delete to the plugin backend so the host theme list and the settings
+  // library stay in step with the editor's own library.
+  async function removeFromHost(id) {
+    const bridge = window.PI_PLUGIN;
+    if (!isObject(bridge) || typeof bridge.removeTheme !== 'function') return { ok: true, skipped: true };
+    try {
+      return (await bridge.removeTheme(id)) || { ok: true };
+    } catch (error) {
+      return { ok: false, message: (error && error.message) || 'The theme could not be unregistered.' };
+    }
   }
 
   function updateConnectionStatus() {
@@ -2792,6 +3081,14 @@
       });
     }
 
+    if (dom.panelSeeThrough) {
+      dom.panelSeeThrough.addEventListener('input', () => {
+        draft.seeThrough = normalizePanelOpacity(dom.panelSeeThrough.value);
+        syncGlassControls();
+        updateDerived();
+      });
+    }
+
     for (const key of GLASS_KEYS) {
       const controls = dom.glassControls ? dom.glassControls[key] : null;
       if (!controls) continue;
@@ -2951,6 +3248,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<meta name="tc-preview-shell" content="1">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <style>
   * { box-sizing: border-box; }
